@@ -3,7 +3,7 @@
 tasdid is a thin, headless orchestration layer over `@bakissation/satim`. No HTTP, no framework — `createCheckout` returns a plain object you call from anywhere.
 
 ```
-dinar (money) ── @bakissation/satim ^2.0.0 (gateway SDK)
+dinar ^2 (money) ── @bakissation/satim ^3 (gateway SDK)
                         │
                         ▼
             @bakissation/tasdid
@@ -27,7 +27,7 @@ SATIM has **no webhooks** and **auto-cancels orders that aren't confirmed**. So:
 `start` derives a key (`idempotencyKey ?? orderNumber`) and `store.claim`s it. If the order was already registered, it returns the existing payment + redirect URL — never a second `register`. Stores must make `claim` atomic so concurrent double-submits collapse to one payment.
 
 ## Money
-Stored as integer **centimes** (portable across SQL/Redis); the public surface is `Dinar`. `start` takes a `Dinar` and passes it to satim (itself dinar-backed), so there's one shared money type end-to-end.
+Stored as integer **centimes** (portable across SQL/Redis); the public surface is `Dinar`. `start` and `refund` take a `Dinar` and hand the SATIM client a plain number of DZD, so a client built with another version of dinar reads it too.
 
 ## Security / PCI
 Redirect-only (no iframe) ⇒ the card is entered solely on SATIM's hosted page ⇒ tasdid never sees a PAN (only the masked `Pan` in the status response). That keeps the merchant in **PCI-DSS SAQ-A**. Creds live in the merchant's `SatimClient` (server-side); tasdid logs nothing sensitive. Validate the return against a known payment and advance state only from the gateway.
