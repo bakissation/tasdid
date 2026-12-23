@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Dinar } from '@bakissation/dinar';
-import type { SatimClient } from '@bakissation/satim';
+import { createSatimClient, type SatimClient } from '@bakissation/satim';
 import {
   createCheckout,
   createMemoryStore,
@@ -426,5 +426,50 @@ describe('lifecycle hooks (logger / onTransition / clock)', () => {
     const checkout = createCheckout({ satim, store: createMemoryStore(), now: clock.now });
     const { result } = await checkout.start(order());
     expect(result.history[0]).toMatchObject({ from: 'created', to: 'pending', at: '2026-01-01T00:00:00.000Z' });
+  });
+});
+
+describe('with the real SATIM client', () => {
+  it('sends the exact centimes to register and refund', async () => {
+    const sent: Array<[string, string | null]> = [];
+    const answers: Record<string, unknown> = {
+      'register.do': { errorCode: '0', orderId: 'MD123', formUrl: 'https://test.satim.dz/pay?mdOrder=MD123' },
+      'refund.do': { errorCode: '0' },
+    };
+    const fetch = async (url: string, init: RequestInit): Promise<Response> => {
+      const endpoint = url.split('/').pop() ?? '';
+      sent.push([endpoint, new URLSearchParams(String(init.body)).get('amount')]);
+      return new Response(JSON.stringify(answers[endpoint] ?? { ErrorCode: '0', OrderStatus: 2, Amount: 500001 }));
+    };
+    const satim = createSatimClient({
+      userName: 'user',
+      password: 'pass',
+      terminalId: 'E000000000',
+      apiBaseUrl: 'https://satim.test/payment/rest',
+      http: { fetch },
+    });
+    const checkout = createCheckout({ satim, store: createMemoryStore() });
+
+    const { paymentId } = await checkout.start({ ...order(), amount: da(5000.01) });
+    expect((await checkout.reconcile(paymentId)).paid).toBe(true);
+    await checkout.refund(paymentId, da(1234.56));
+    const last = await checkout.refund(paymentId);
+
+    expect(last.status).toBe('refunded');
+    expect(sent.filter(([, amount]) => amount !== null)).toEqual([
+      ['register.do', '500001'],
+      ['refund.do', '123456'],
+      ['refund.do', '376545'],
+    ]);
+  });
+
+  it('gives the client a plain number, which any version of it reads', async () => {
+    const satim = makeSatim();
+    const checkout = createCheckout({ satim, store: createMemoryStore() });
+    const { paymentId } = await checkout.start(order());
+    await checkout.reconcile(paymentId);
+    await checkout.refund(paymentId, da(806.5));
+    expect(satim.register).toHaveBeenCalledWith(expect.objectContaining({ amount: 5000 }));
+    expect(satim.refund).toHaveBeenCalledWith('MD123', 806.5, 'fr');
   });
 });
