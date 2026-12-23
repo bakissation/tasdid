@@ -172,18 +172,28 @@ export function createCheckout(options: CheckoutOptions): Checkout {
       updatedAt: nowIso,
       metadata: order.metadata,
     };
-    const { payment, created } = await store.claim(key, init);
+    const { payment: claimed, created } = await store.claim(key, init);
 
     // Idempotent: a prior start already registered this order → never double-register.
-    if (!created && payment.orderId && payment.redirectUrl) {
-      logger.debug('start: idempotent hit', { paymentId: payment.id, orderNumber: payment.orderNumber });
-      return { paymentId: payment.id, redirectUrl: payment.redirectUrl, result: toResult(payment) };
+    if (!created && claimed.orderId && claimed.redirectUrl) {
+      logger.debug('start: idempotent hit', { paymentId: claimed.id, orderNumber: claimed.orderNumber });
+      return { paymentId: claimed.id, redirectUrl: claimed.redirectUrl, result: toResult(claimed) };
     }
+    // A failed payment cannot be started again: refuse before SATIM registers an order for it.
+    assertTransition(claimed.status, 'pending');
 
     // A retry of a start that was never registered: the record takes the amount SATIM is asked for now.
-    if (!created) {
-      payment.amountCentimes = init.amountCentimes;
-      payment.metadata = order.metadata ?? payment.metadata;
+    // On a copy, since another start of the same payment may still be waiting for its answer.
+    const payment: Payment = created
+      ? claimed
+      : { ...claimed, amountCentimes: init.amountCentimes, metadata: order.metadata ?? claimed.metadata };
+    if (payment.amountCentimes !== claimed.amountCentimes) {
+      logger.warn('start: the retry changes the amount', {
+        paymentId: payment.id,
+        orderNumber: payment.orderNumber,
+        previousCentimes: claimed.amountCentimes,
+        amountCentimes: payment.amountCentimes,
+      });
     }
 
     logger.debug('start: registering order', { paymentId: payment.id, orderNumber: payment.orderNumber });

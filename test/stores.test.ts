@@ -66,7 +66,10 @@ function fakeSql(): SqlClient {
       }
       if (text.startsWith('INSERT') && text.includes('ON CONFLICT (id)')) {
         const row = toRow(v);
-        rows.set(String(row.id), { ...rows.get(String(row.id)), ...row });
+        const existing = rows.get(String(row.id));
+        // Like Postgres: an existing row only takes the columns of the SET list.
+        const set = [...(text.split('DO UPDATE SET')[1] ?? '').matchAll(/(\w+) = \$(\d+)/g)];
+        rows.set(String(row.id), existing ? { ...existing, ...Object.fromEntries(set.map(([, c, n]) => [c, v[Number(n) - 1]])) } : row);
         return { rows: [] };
       }
       if (text.includes('WHERE idempotency_key =')) {
@@ -164,6 +167,12 @@ function contract(name: string, make: () => PaymentStore): void {
       await s.save(sample({ status: 'paid', orderId: 'MD1' }));
       expect((await s.listPending()).length).toBe(0);
       expect(await s.load('missing')).toBeNull();
+    });
+    it('save writes a changed amount and metadata', async () => {
+      const s = make();
+      await s.claim('k1', sample({ amountCentimes: 0, metadata: { cart: 'empty' } }));
+      await s.save(sample({ amountCentimes: 500000, metadata: { cart: 'full' } }));
+      expect(await s.load('p1')).toMatchObject({ amountCentimes: 500000, metadata: { cart: 'full' } });
     });
   });
 }

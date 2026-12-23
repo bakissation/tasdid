@@ -24,7 +24,7 @@ SATIM has **no webhooks** and **auto-cancels orders that aren't confirmed**. So:
 - Caller-driven sweep: iterate `store.listPending()` from a cron/queue to catch buyers who never returned. (We don't own infra; no built-in poller.)
 
 ## Idempotency
-`start` derives a key (`idempotencyKey ?? orderNumber`) and `store.claim`s it. If the order was already registered, it returns the existing payment + redirect URL — never a second `register`. If it was claimed but never registered, the payment takes the amount of the new call before it goes to SATIM, so the record and the charge are always the same amount. Stores must make `claim` atomic so concurrent double-submits collapse to one payment.
+`start` derives a key (`idempotencyKey ?? orderNumber`) and `store.claim`s it. If the order was already registered, it returns the existing payment + redirect URL — never a second `register`. If it was claimed but never registered, the payment takes the amount of the new call: what is sent to SATIM is what is stored once it accepts. Stores must make `claim` atomic so concurrent double-submits collapse to one payment.
 
 ## Money
 Stored as integer **centimes** (portable across SQL/Redis); the public surface is `Dinar`. `start` and `refund` take a `Dinar` and hand the SATIM client a plain number of DZD, so a client built with another version of dinar reads it too.

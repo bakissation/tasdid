@@ -11,6 +11,8 @@ import {
   mapSatimStatus,
   failureReason,
   generateOrderNumber,
+  type Payment,
+  type PaymentStore,
 } from '../src/index.js';
 
 const da = (n: number): Dinar => Dinar.fromDinars(n);
@@ -88,10 +90,17 @@ describe('start', () => {
     const register = vi.fn(async () => registerOk());
     register.mockRejectedValueOnce(new Error('Amount must be at least 50 DZD'));
     const satim = makeSatim({ register: register as never });
-    const checkout = createCheckout({ satim, store: createMemoryStore() });
+    const store = createMemoryStore();
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const checkout = createCheckout({ satim, store, logger });
     await expect(checkout.start({ ...order(), amount: da(0), metadata: { cart: 'empty' } })).rejects.toThrow('at least 50');
 
     const { paymentId, result } = await checkout.start({ ...order(), metadata: { cart: 'full' } });
+    expect((await store.load(paymentId))?.metadata).toEqual({ cart: 'full' });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'start: the retry changes the amount',
+      expect.objectContaining({ paymentId, previousCentimes: 0, amountCentimes: 500000 }),
+    );
     expect(satim.register).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 5000 }));
     expect(result.amount.toDinars()).toBe(5000);
 
@@ -100,6 +109,42 @@ describe('start', () => {
     expect(refunded.status).toBe('refunded');
     expect(refunded.refundedAmount.toDinars()).toBe(5000);
     expect(satim.refund).toHaveBeenCalledWith('MD123', 5000, 'fr');
+  });
+
+  it('keeps the metadata of the first start when the retry gives none', async () => {
+    const register = vi.fn(async () => registerOk());
+    register.mockRejectedValueOnce(new Error('fetch failed'));
+    const store = createMemoryStore();
+    const checkout = createCheckout({ satim: makeSatim({ register: register as never }), store });
+    await expect(checkout.start({ ...order(), metadata: { cart: 'full' } })).rejects.toThrow('fetch failed');
+    const { paymentId } = await checkout.start(order());
+    expect((await store.load(paymentId))?.metadata).toEqual({ cart: 'full' });
+  });
+
+  it('a retry does not touch a start still waiting for SATIM, even in a store that shares its objects', async () => {
+    let answer: (r: ReturnType<typeof registerOk>) => void = () => {};
+    const register = vi.fn(async () => registerOk());
+    register.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    register.mockRejectedValueOnce(new Error('order number already used'));
+    let shared: Payment | undefined;
+    const store: PaymentStore = {
+      ...createMemoryStore(),
+      claim: async (_key, init) => ({ created: !shared, payment: (shared ??= init) }),
+    };
+    const checkout = createCheckout({ satim: makeSatim({ register: register as never }), store });
+
+    const first = checkout.start({ ...order(), amount: da(3000) });
+    await expect(checkout.start(order())).rejects.toThrow('already used');
+    answer(registerOk());
+    expect((await first).result.amount.toDinars()).toBe(3000);
+  });
+
+  it('refuses to start a failed payment again, without registering an order', async () => {
+    const satim = makeSatim({ register: vi.fn(async () => registerFail(5)) as never });
+    const checkout = createCheckout({ satim, store: createMemoryStore() });
+    await expect(checkout.start(order())).rejects.toMatchObject({ code: 'REGISTER_FAILED' });
+    await expect(checkout.start(order())).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+    expect(satim.register).toHaveBeenCalledTimes(1);
   });
 
   it('marks failed and throws when register fails', async () => {
