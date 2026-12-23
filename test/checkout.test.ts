@@ -75,6 +75,33 @@ describe('start', () => {
     expect(satim.register).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the registered amount when a repeated start asks for another one', async () => {
+    const satim = makeSatim();
+    const checkout = createCheckout({ satim, store: createMemoryStore() });
+    await checkout.start(order());
+    const again = await checkout.start({ ...order(), amount: da(6000) });
+    expect(again.result.amount.toDinars()).toBe(5000);
+    expect(satim.register).toHaveBeenCalledTimes(1);
+  });
+
+  it('records the amount of the retry when the first start never reached SATIM', async () => {
+    const register = vi.fn(async () => registerOk());
+    register.mockRejectedValueOnce(new Error('Amount must be at least 50 DZD'));
+    const satim = makeSatim({ register: register as never });
+    const checkout = createCheckout({ satim, store: createMemoryStore() });
+    await expect(checkout.start({ ...order(), amount: da(0), metadata: { cart: 'empty' } })).rejects.toThrow('at least 50');
+
+    const { paymentId, result } = await checkout.start({ ...order(), metadata: { cart: 'full' } });
+    expect(satim.register).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 5000 }));
+    expect(result.amount.toDinars()).toBe(5000);
+
+    expect((await checkout.reconcile(paymentId)).paid).toBe(true);
+    const refunded = await checkout.refund(paymentId);
+    expect(refunded.status).toBe('refunded');
+    expect(refunded.refundedAmount.toDinars()).toBe(5000);
+    expect(satim.refund).toHaveBeenCalledWith('MD123', 5000, 'fr');
+  });
+
   it('marks failed and throws when register fails', async () => {
     const satim = makeSatim({ register: vi.fn(async () => registerFail(5)) as never });
     const store = createMemoryStore();

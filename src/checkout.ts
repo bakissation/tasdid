@@ -180,10 +180,16 @@ export function createCheckout(options: CheckoutOptions): Checkout {
       return { paymentId: payment.id, redirectUrl: payment.redirectUrl, result: toResult(payment) };
     }
 
+    // A retry of a start that was never registered: the record takes the amount SATIM is asked for now.
+    if (!created) {
+      payment.amountCentimes = init.amountCentimes;
+      payment.metadata = order.metadata ?? payment.metadata;
+    }
+
     logger.debug('start: registering order', { paymentId: payment.id, orderNumber: payment.orderNumber });
     const res = await satim.register({
       orderNumber: payment.orderNumber,
-      amount: toDzd(order.amount.toCentimes()),
+      amount: toDzd(payment.amountCentimes),
       returnUrl: order.returnUrl,
       failUrl: order.failUrl,
       description: order.description,
