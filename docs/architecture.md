@@ -3,7 +3,7 @@
 tasdid is a thin, headless orchestration layer over `@bakissation/satim`. No HTTP, no framework — `createCheckout` returns a plain object you call from anywhere.
 
 ```
-dinar (money) ── @bakissation/satim ^2.0.0 (gateway SDK)
+dinar ^2 (money) ── @bakissation/satim ^3 (gateway SDK)
                         │
                         ▼
             @bakissation/tasdid
