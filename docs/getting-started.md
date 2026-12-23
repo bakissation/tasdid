@@ -48,7 +48,7 @@ await checkout.refund(paymentId);                       // full
 await checkout.refund(paymentId, Dinar.fromDinars(2000)); // partial
 ```
 
-`start` is **idempotent**: calling it again with the same `orderNumber` (or `idempotencyKey`) returns the same payment and never re-registers.
+`start` is **idempotent**: calling it again with the same `orderNumber` (or `idempotencyKey`) returns the same payment and never re-registers. If the first call never reached SATIM (an amount the client refuses, no connection), call it again: the payment takes the amount of the new call. Once the order is registered its amount is fixed, so a changed cart needs a new `orderNumber`, and a new `idempotencyKey` if you pass one. The same goes when SATIM took the order but its answer was lost: the retry fails with a SATIM error for an order number already used.
 
 ## Production storage
 
