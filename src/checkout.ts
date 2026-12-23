@@ -71,6 +71,14 @@ export interface Checkout {
   get(paymentId: string): Promise<PaymentResult | null>;
 }
 
+/**
+ * The amount as the SATIM client takes it. A plain number of DZD, because the client
+ * is the app's own and may hold another version of dinar, which refuses our `Dinar`.
+ */
+function toDzd(centimes: number): number {
+  return centimes / 100;
+}
+
 function toResult(p: Payment): PaymentResult {
   return {
     id: p.id,
@@ -175,7 +183,7 @@ export function createCheckout(options: CheckoutOptions): Checkout {
     logger.debug('start: registering order', { paymentId: payment.id, orderNumber: payment.orderNumber });
     const res = await satim.register({
       orderNumber: payment.orderNumber,
-      amount: order.amount,
+      amount: toDzd(order.amount.toCentimes()),
       returnUrl: order.returnUrl,
       failUrl: order.failUrl,
       description: order.description,
@@ -300,7 +308,7 @@ export function createCheckout(options: CheckoutOptions): Checkout {
     }
 
     logger.debug('refund: requesting', { paymentId: payment.id, orderId: payment.orderId, amountCentimes });
-    const res = await satim.refund(payment.orderId, Dinar.fromCentimes(amountCentimes), language);
+    const res = await satim.refund(payment.orderId, toDzd(amountCentimes), language);
     if (!res.isSuccessful()) {
       logger.warn('refund: SATIM refund failed', { paymentId: payment.id, satimErrorCode: res.errorCode });
       throw new TasdidError(`SATIM refund failed (errorCode ${res.errorCode})`, 'REFUND_FAILED', res.errorCode);
